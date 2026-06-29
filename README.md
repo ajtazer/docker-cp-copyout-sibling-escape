@@ -170,6 +170,6 @@ maintainers a minimal, reproducible test case. See [`SECURITY.md`](SECURITY.md)
 for how to report related issues.
 
 - Author: **Anuj Rawat** ([@ajtazer](https://github.com/ajtazer))
-- Project page: https://ajtazer.github.io/docker-cp-copyout-sibling-escape/
+- Project page: https://bihari.xyz/docker-cp-copyout-sibling-escape/
 
 Use it only against systems you own or are authorised to test.
