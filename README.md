@@ -161,3 +161,15 @@ rm -rf /tmp/copyout-escape-repro
 - **Operationally**, avoid running `docker cp` copy-out against containers whose
   contents are controlled by an untrusted party. Prefer copying from a stopped
   container or from an immutable snapshot when the source is not trusted.
+
+## Disclosure & contact
+
+This proof of concept is published for educational and defensive purposes — to
+help operators reason about the trust boundary of `docker cp` and to give
+maintainers a minimal, reproducible test case. See [`SECURITY.md`](SECURITY.md)
+for how to report related issues.
+
+- Author: **Anuj Rawat** ([@ajtazer](https://github.com/ajtazer))
+- Project page: https://ajtazer.github.io/docker-cp-copyout-sibling-escape/
+
+Use it only against systems you own or are authorised to test.

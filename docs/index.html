@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker cp copy-out sibling-directory escape</title>
+<meta name="description" content="Proof of concept: a docker cp copy-out race writes a container-controlled file into a sibling host directory outside the requested destination.">
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --border:#30363d;
+    --fg:#e6edf3; --muted:#9da7b3; --accent:#58a6ff; --warn:#d29922;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--fg);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:760px;margin:0 auto;padding:56px 20px 80px}
+  header{border-bottom:1px solid var(--border);padding-bottom:24px;margin-bottom:32px}
+  h1{font-size:1.7rem;margin:0 0 8px;letter-spacing:-.01em}
+  .tag{display:inline-block;font:600 .72rem/1 var(--mono);text-transform:uppercase;
+    letter-spacing:.08em;color:var(--warn);border:1px solid var(--border);
+    border-radius:999px;padding:5px 10px;margin-bottom:16px}
+  .lede{color:var(--muted);font-size:1.06rem;margin:0}
+  h2{font-size:1.05rem;margin:36px 0 12px;letter-spacing:.01em}
+  p{margin:0 0 14px}
+  ul{margin:0 0 14px;padding-left:1.2em}
+  li{margin:6px 0}
+  code{font-family:var(--mono);font-size:.86em;background:var(--panel);
+    border:1px solid var(--border);border-radius:5px;padding:1px 6px}
+  pre{background:var(--panel);border:1px solid var(--border);border-radius:10px;
+    padding:16px 18px;overflow:auto;margin:0 0 14px}
+  pre code{background:none;border:0;padding:0;font-size:.84rem;line-height:1.55}
+  .path{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;
+    background:var(--panel);border:1px solid var(--border);border-radius:10px;
+    padding:16px 18px;font-family:var(--mono);font-size:.84rem;margin:0 0 14px}
+  .path b{color:var(--muted);font-weight:600;white-space:nowrap}
+  .esc{color:var(--warn)}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .cta{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 0}
+  .btn{display:inline-block;border:1px solid var(--border);border-radius:8px;
+    padding:10px 16px;font-weight:600;font-size:.92rem;background:var(--panel)}
+  .btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+  footer{border-top:1px solid var(--border);margin-top:48px;padding-top:20px;
+    color:var(--muted);font-size:.86rem}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  @media(max-width:560px){.cols{grid-template-columns:1fr}}
+  .cols h2{margin-top:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="tag">Proof of concept</span>
+    <h1>Docker <code>cp</code> copy-out sibling-directory escape</h1>
+    <p class="lede">A process inside a running container can race a host-initiated
+      <code>docker cp</code> copy-out so that a container-controlled file is
+      written into a host directory <em>next to</em> &mdash; but outside of
+      &mdash; the destination the operator actually named.</p>
+  </header>
+
+  <div class="path">
+    <b>operator asks for</b><span>/tmp/&hellip;/<strong>pulled</strong></span>
+    <b>file ends up at</b><span class="esc">/tmp/&hellip;/<strong>pulled2</strong>/marker</span>
+  </div>
+
+  <div class="cols">
+    <div>
+      <h2>What it is</h2>
+      <ul>
+        <li>An operator-initiated copy-out that escapes the requested destination.</li>
+        <li>A container-controlled write into a <strong>sibling</strong> host path.</li>
+        <li>A race against archive creation and local extraction.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>What it is not</h2>
+      <ul>
+        <li>Not a no-interaction container breakout.</li>
+        <li>Not a Docker socket / daemon API exposure.</li>
+        <li>Not a guaranteed arbitrary-path write.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Why it works</h2>
+  <p><strong>1. Containment by raw string prefix.</strong> The host-side extractor
+    keeps symlink targets "inside" the destination with a string-prefix test.
+    <code>pulled2</code> passes the check against <code>pulled</code> &mdash; it
+    only <em>starts with the same characters</em>, it is not actually inside.</p>
+  <p><strong>2. The archive is built from the live tree.</strong> The daemon walks
+    the container's live filesystem to build the copy-out tar. Swapping a
+    directory leaf into a symlink mid-walk smuggles the symlink <em>and</em> the
+    files beneath it into one tar; extraction writes them <em>through</em> the
+    symlink into the sibling directory.</p>
+
+  <h2>Reproduce</h2>
+  <pre><code>git clone https://github.com/ajtazer/docker-cp-copyout-sibling-escape
+cd docker-cp-copyout-sibling-escape
+chmod +x reproduce.sh
+WORK_ROOT=/tmp/copyout-escape-repro ./reproduce.sh</code></pre>
+  <p>A successful run reports <code>success=yes</code> and an
+    <code>escape_marker_path</code> under the sibling <code>pulled2</code>
+    directory. The race is timing dependent; raise <code>PAD_COUNT</code> on a
+    busy host.</p>
+
+  <h2>Hardening</h2>
+  <ul>
+    <li>Compare resolved paths on component boundaries, not with
+      <code>strings.HasPrefix</code>.</li>
+    <li>Prefer descriptor-rooted extraction (e.g. <code>openat2</code> with
+      <code>RESOLVE_BENEATH</code>) so attacker-supplied symlinks cannot be
+      followed out of the extraction root.</li>
+    <li>Avoid <code>docker cp</code> copy-out from containers whose contents are
+      controlled by an untrusted party.</li>
+  </ul>
+
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/ajtazer/docker-cp-copyout-sibling-escape">View on GitHub</a>
+    <a class="btn" href="https://github.com/ajtazer/docker-cp-copyout-sibling-escape/blob/main/reproduce.sh">Read reproduce.sh</a>
+  </div>
+
+  <footer>
+    By <a href="https://github.com/ajtazer">Anuj Rawat (@ajtazer)</a> &middot;
+    MIT licensed &middot; published for educational and defensive use.
+  </footer>
+</div>
+</body>
+</html>
