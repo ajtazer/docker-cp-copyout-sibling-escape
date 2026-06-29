@@ -1,0 +1,5 @@
+# Scratch output produced by reproduce.sh
+*.log
+*.tmp
+docker-cp.stdout
+docker-cp.stderr
